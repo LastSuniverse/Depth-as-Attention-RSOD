@@ -1,0 +1,82 @@
+# Ultralytics YOLO 🚀, AGPL-3.0 license
+# YOLOv8-S RGB-D Asymmetric: Strong RGB + Light Depth
+# Paper Title: Efficient Cross-Modality Detection via Asymmetric Depth Guidance
+
+# Parameters
+nc: 10
+ch: 4
+depth_multiple: 0.33
+width_multiple: 0.50  # 全局宽度设为 0.5 (S版本)
+
+backbone:
+  # === 0. Input ===
+  - [-1, 1, nn.Identity, []] # 0
+
+  # ==========================================
+  # Branch 1: RGB 主分支 (Standard S-Scale)
+  # 负责: 复杂纹理与语义提取
+  # ==========================================
+  - [0, 1, Slice, [0, 3]]       # 1. RGB
+  - [-1, 1, Conv, [64, 3, 2]]   # 2. P1/2  (实际通道: 64*0.5 = 32)
+  - [-1, 1, Conv, [128, 3, 2]]  # 3. P2/4  (实际通道: 64)
+  - [-1, 3, C2f, [128, True]]   # 4
+  - [-1, 1, Conv, [256, 3, 2]]  # 5. P3/8  (实际通道: 128)
+  - [-1, 6, C2f, [256, True]]   # 6. RGB P3
+  - [-1, 1, Conv, [512, 3, 2]]  # 7. P4/16 (实际通道: 256)
+  - [-1, 6, C2f, [512, True]]   # 8. RGB P4
+  - [-1, 1, Conv, [1024, 3, 2]] # 9. P5/32 (实际通道: 512)
+  - [-1, 3, C2f, [1024, True]]  # 10
+  - [-1, 1, SPPF, [1024, 5]]    # 11. RGB P5
+
+  # ==========================================
+  # Branch 2: Depth 辅分支 (Manual Nano-Scale)
+  # 负责: 提供纯粹的几何结构引导 (Geometric Guidance)
+  # 技巧: 手动将通道参数减半，使其运行在 Nano 规模
+  # ==========================================
+  - [0, 1, Slice, [3, 4]]       # 12. Depth
+  - [-1, 1, Conv, [32, 3, 2]]   # 13. P1/2 (32*0.5=16ch -> Nano级)
+  - [-1, 1, Conv, [64, 3, 2]]   # 14. P2/4 (32ch)
+  - [-1, 3, C2f, [64, True]]    # 15
+  - [-1, 1, Conv, [128, 3, 2]]  # 16. P3/8 (64ch)
+  - [-1, 6, C2f, [128, True]]   # 17. Depth P3 (64ch)
+  - [-1, 1, Conv, [256, 3, 2]]  # 18. P4/16 (128ch)
+  - [-1, 6, C2f, [256, True]]   # 19. Depth P4 (128ch)
+  - [-1, 1, Conv, [512, 3, 2]]  # 20. P5/32 (256ch)
+  - [-1, 3, C2f, [512, True]]   # 21
+  - [-1, 1, SPPF, [512, 5]]     # 22. Depth P5 (256ch)
+
+  # ==========================================
+  # Asymmetric Depth-Guided Fusion
+  # 这里的 Fusion 模块会自动处理输入通道不一致的问题 (c1 = RGB_ch + Depth_ch)
+  # ==========================================
+  # Fusion P3: RGB(128) + Depth(64) -> Output(128)
+  - [[6, 17], 1, DepthGuidedFusion, [256]] # 23. Fused P3 (参数写256，实际输出128)
+  
+  # Fusion P4: RGB(256) + Depth(128) -> Output(256)
+  - [[8, 19], 1, DepthGuidedFusion, [512]] # 24. Fused P4 (参数写512，实际输出256)
+  
+  # Fusion P5: RGB(512) + Depth(256) -> Output(512)
+  - [[11, 22], 1, DepthGuidedFusion, [1024]] # 25. Fused P5 (参数写1024，实际输出512)
+
+# ==========================================
+# Head: 移除冗余注入，回归经典 FPN
+# 理由: Backbone 出来的特征已经是"几何增强"过的了，直接用即可
+# ==========================================
+head:
+  - [-1, 1, nn.Upsample, [None, 2, 'nearest']]
+  - [[-1, 24], 1, Concat, [1]] # cat Fused P4
+  - [-1, 3, C2f, [512]]        # 28
+
+  - [-1, 1, nn.Upsample, [None, 2, 'nearest']]
+  - [[-1, 23], 1, Concat, [1]] # cat Fused P3
+  - [-1, 3, C2f, [256]]        # 31 (Small Detect)
+
+  - [-1, 1, Conv, [256, 3, 2]]
+  - [[-1, 28], 1, Concat, [1]]
+  - [-1, 3, C2f, [512]]        # 34 (Medium Detect)
+
+  - [-1, 1, Conv, [512, 3, 2]]
+  - [[-1, 25], 1, Concat, [1]]
+  - [-1, 3, C2f, [1024]]       # 37 (Large Detect)
+
+  - [[31, 34, 37], 1, Detect, [nc]]

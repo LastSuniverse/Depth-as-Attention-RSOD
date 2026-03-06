@@ -1,0 +1,86 @@
+# Ultralytics YOLO 🚀, AGPL-3.0 license
+# 双分支中期融合 RGB-D YOLOv8 模型配置
+# Dual-Backbone Mid-Fusion YOLOv8 for RGB-D
+
+# Parameters
+nc: 10  # 类别数 (根据你的 nwpu_vhr10_rgbd_yolo.yaml 自动覆盖)
+depth_multiple: 0.33  # scales module repeats
+width_multiple: 0.50  # scales convolution channels
+# scales: s
+#   n: [0.33, 0.25, 1024] 
+#   s: [0.33, 0.50, 1024]  
+#   m: [0.67, 0.75, 768]   
+#   l: [1.00, 1.00, 512]   
+#   x: [1.00, 1.25, 512]  
+
+ch: 4  # 输入通道数 (RGB + Depth)
+
+# Backbone
+backbone:
+  # ================== Input Anchor ==================
+  # 0. 作为一个锚点，保留原始4通道输入，供后续两个分支引用
+  - [-1, 1, nn.Identity, []] 
+
+  # ================== RGB Branch (Source: 0) ==================
+  # 1. 切片获取 RGB [0, 1, 2]
+  - [0, 1, Slice, [0, 3]]  
+  # 2-11. 标准 YOLOv8 Backbone (RGB)
+  - [-1, 1, Conv, [64, 3, 2]]  # 2. P1/2
+  - [-1, 1, Conv, [128, 3, 2]] # 3. P2/4
+  - [-1, 3, C2f, [128, True]]  # 4.
+  - [-1, 1, Conv, [256, 3, 2]] # 5. P3/8
+  - [-1, 6, C2f, [256, True]]  # 6. RGB P3 Feature
+  - [-1, 1, Conv, [512, 3, 2]] # 7. P4/16
+  - [-1, 6, C2f, [512, True]]  # 8. RGB P4 Feature
+  - [-1, 1, Conv, [1024, 3, 2]] # 9. P5/32
+  - [-1, 3, C2f, [1024, True]]  # 10.
+  - [-1, 1, SPPF, [1024, 5]]    # 11. RGB P5 Feature
+
+  # ================== Depth Branch (Source: 0) ==================
+  # 12. 切片获取 Depth [3] (从 Layer 0 读取)
+  - [0, 1, Slice, [3, 4]]      
+  # 13-22. 镜像 YOLOv8 Backbone (Depth)
+  # 注意：parse_model 会自动计算输入通道。Layer 12输出是1ch，所以Layer 13的Conv核深度自动为1。
+  - [-1, 1, Conv, [64, 3, 2]]  # 13. P1/2 (1->64)
+  - [-1, 1, Conv, [128, 3, 2]] # 14. P2/4
+  - [-1, 3, C2f, [128, True]]  # 15.
+  - [-1, 1, Conv, [256, 3, 2]] # 16. P3/8
+  - [-1, 6, C2f, [256, True]]  # 17. Depth P3 Feature
+  - [-1, 1, Conv, [512, 3, 2]] # 18. P4/16
+  - [-1, 6, C2f, [512, True]]  # 19. Depth P4 Feature
+  - [-1, 1, Conv, [1024, 3, 2]] # 20. P5/32
+  - [-1, 3, C2f, [1024, True]]  # 21.
+  - [-1, 1, SPPF, [1024, 5]]    # 22. Depth P5 Feature
+
+  # ================== Mid-Stage Fusion ==================
+  # 融合 P3: RGB(6) + Depth(17)
+  - [[6, 17], 1, Concat, [1]]   # 23. Cat
+  - [-1, 1, Conv, [256, 1, 1]]  # 24. Fusion P3 (降维回 256)
+
+  # 融合 P4: RGB(8) + Depth(19)
+  - [[8, 19], 1, Concat, [1]]   # 25. Cat
+  - [-1, 1, Conv, [512, 1, 1]]  # 26. Fusion P4 (降维回 512)
+
+  # 融合 P5: RGB(11) + Depth(22)
+  - [[11, 22], 1, Concat, [1]]  # 27. Cat
+  - [-1, 1, Conv, [1024, 1, 1]] # 28. Fusion P5 (降维回 1024)
+
+# YOLOv8.0n head
+head:
+  - [-1, 1, nn.Upsample, [None, 2, 'nearest']]
+  - [[-1, 26], 1, Concat, [1]] # cat Fusion P4 (Layer 26)
+  - [-1, 3, C2f, [512]]         # 31
+
+  - [-1, 1, nn.Upsample, [None, 2, 'nearest']]
+  - [[-1, 24], 1, Concat, [1]] # cat Fusion P3 (Layer 24)
+  - [-1, 3, C2f, [256]]         # 34 (Small Detect)
+
+  - [-1, 1, Conv, [256, 3, 2]]
+  - [[-1, 31], 1, Concat, [1]] # cat head P4
+  - [-1, 3, C2f, [512]]         # 37 (Medium Detect)
+
+  - [-1, 1, Conv, [512, 3, 2]]
+  - [[-1, 28], 1, Concat, [1]] # cat head P5
+  - [-1, 3, C2f, [1024]]        # 40 (Large Detect)
+
+  - [[34, 37, 40], 1, Detect, [nc]] # Detect(P3, P4, P5)

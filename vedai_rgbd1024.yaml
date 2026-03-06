@@ -1,0 +1,21 @@
+path: C:/Users/suniverse/Desktop/yolov8-rgbd-detection-main/veida_yolo1024_4ch
+
+train: images/train
+val: images/val
+# test: images/test 
+
+nc: 9
+
+names:
+  0: car
+  1: truck
+  2: tractor
+  3: camping_car
+  4: van
+  5: other
+  6: pickup
+  7: boat
+  8: plane
+
+rgbd: true
+channels: 4  # RGB + Depth

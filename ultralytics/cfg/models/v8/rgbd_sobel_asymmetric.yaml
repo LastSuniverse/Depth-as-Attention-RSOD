@@ -1,0 +1,78 @@
+# Ultralytics YOLO 🚀, AGPL-3.0 license
+# YOLOv8-S RGB-D: Gradient-Guided Asymmetric Architecture
+# Core Innovation: Explicit Geometric Prior via Sobel Operators
+
+# Parameters
+nc: 10
+ch: 4
+depth_multiple: 0.33
+width_multiple: 0.25
+
+backbone:
+  # === 0. Input ===
+  - [-1, 1, nn.Identity, []] # 0
+
+  # ==========================================
+  # RGB Branch (Texture) - Standard S
+  # ==========================================
+  - [0, 1, Slice, [0, 3]]       # 1. RGB
+  - [-1, 1, Conv, [64, 3, 2]]   # 2. P1/2
+  - [-1, 1, Conv, [128, 3, 2]]  # 3. P2/4
+  - [-1, 3, C2f, [128, True]]   # 4
+  - [-1, 1, Conv, [256, 3, 2]]  # 5. P3/8
+  - [-1, 6, C2f, [256, True]]   # 6
+  - [-1, 1, Conv, [512, 3, 2]]  # 7. P4/16
+  - [-1, 6, C2f, [512, True]]   # 8
+  - [-1, 1, Conv, [1024, 3, 2]] # 9. P5/32
+  - [-1, 3, C2f, [1024, True]]  # 10
+  - [-1, 1, SPPF, [1024, 5]]    # 11
+
+  # ==========================================
+  # Depth Branch (Geometric Gradient) - Nano Scale
+  # 核心改动：第一层使用 SobelDualExtract
+  # ==========================================
+  - [0, 1, Slice, [3, 4]]       # 12. Depth Input (1ch)
+  
+  # ✅ Layer 13: Sobel Gradient Extraction
+  # 参数 [32, 3, 2] 代表: 输出32通道(Nano级), k=3, stride=2 (下采样)
+  # 这里完成了: Depth -> Sobel Edges -> Features
+  - [-1, 1, SobelDualExtract, [32, 3, 2]] 
+  
+  - [-1, 1, Conv, [64, 3, 2]]   # 14. P2/4
+  - [-1, 3, C2f, [64, True]]    # 15
+  - [-1, 1, Conv, [128, 3, 2]]  # 16. P3/8
+  - [-1, 6, C2f, [128, True]]   # 17. Depth P3
+  - [-1, 1, Conv, [256, 3, 2]]  # 18. P4/16
+  - [-1, 6, C2f, [256, True]]   # 19. Depth P4
+  - [-1, 1, Conv, [512, 3, 2]]  # 20. P5/32
+  - [-1, 3, C2f, [512, True]]   # 21
+  - [-1, 1, SPPF, [512, 5]]     # 22. Depth P5
+
+  # ==========================================
+  # Fusion: Gradient-Guided (梯度引导)
+  # 现在的 Depth 特征本质上是"多尺度边缘特征"
+  # ==========================================
+  - [[6, 17], 1, DepthGuidedFusion, [256]] # 23
+  - [[8, 19], 1, DepthGuidedFusion, [512]] # 24
+  - [[11, 22], 1, DepthGuidedFusion, [1024]] # 25
+
+head:
+  # ... (保持之前的 Head 结构不变，或者移除二次注入) ...
+  # 推荐使用标准的 FPN Head (移除 GeoMemoryProjector 的二次注入，防止冗余)
+  - [-1, 1, nn.Upsample, [None, 2, 'nearest']]
+  - [[-1, 24], 1, Concat, [1]]
+  - [-1, 3, C2f, [512]]
+
+  - [-1, 1, nn.Upsample, [None, 2, 'nearest']]
+  - [[-1, 23], 1, Concat, [1]]
+  - [-1, 3, C2f, [256]]
+
+  - [-1, 1, Conv, [256, 3, 2]]
+  - [[-1, 28], 1, Concat, [1]]
+  - [-1, 3, C2f, [512]]
+
+  - [-1, 1, Conv, [512, 3, 2]]
+  - [[-1, 25], 1, Concat, [1]]
+  - [-1, 3, C2f, [1024]]
+
+  - [[31, 34, 37], 1, Detect, [nc]]

@@ -1,0 +1,27 @@
+# nwpu_vhr10_rgb.yaml（修正版）
+path: C:\Users\suniverse\Desktop\yolov8-rgbd-detection-main\nwpu_vhr10_yolo
+train: 
+  train/rgb  # 训练集RGB图像路径（直接指向rgb文件夹）
+val: 
+  val/rgb    # 验证集RGB图像路径（直接指向rgb文件夹）
+test: 
+
+# 标签路径配置（关键：指定标签文件夹与图像文件夹的对应关系）
+# YOLO会自动在 labels 文件夹中寻找与图像同名的 .txt 文件
+names:
+  0: 'airplane'
+  1: 'ship'
+  2: 'storage tank'
+  3: 'baseball diamond'
+  4: 'tennis court'
+  5: 'basketball court'
+  6: 'ground track field'
+  7: 'harbor'
+  8: 'bridge'
+  9: 'vehicle'
+nc: 10  # 类别数
+ch: 3   # 输入通道数（RGB）
+
+# 可选：显式指定标签路径（若自动对应失败，可手动指定）
+train_labels: train/labels
+val_labels: val/labels

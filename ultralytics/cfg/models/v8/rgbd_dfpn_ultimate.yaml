@@ -1,0 +1,80 @@
+# Ultralytics YOLO 🚀, AGPL-3.0 license
+# YOLOv8-S RGB-D: Depth-Guided Gating + D-FPN Geometric Memory
+# Paper Title: Cross-Modality Remote Sensing Object Detection via Foundation Model Generated Depth Injection
+
+# Parameters
+nc: 10  # 修改为你的类别数
+depth_multiple: 0.33
+width_multiple: 0.50 # S 版宽度
+ch: 4
+backbone:
+  # === 0. Input ===
+  - [-1, 1, nn.Identity, []] # Layer 0
+
+  # === RGB Branch (Texture) ===
+  - [0, 1, Slice, [0, 3]]      # 1. RGB Input
+  - [-1, 1, Conv, [64, 3, 2]]  # 2. P1/2
+  - [-1, 1, Conv, [128, 3, 2]] # 3. P2/4
+  - [-1, 3, C2f, [128, True]]  # 4
+  - [-1, 1, Conv, [256, 3, 2]] # 5. P3/8
+  - [-1, 6, C2f, [256, True]]  # 6. RGB P3
+  - [-1, 1, Conv, [512, 3, 2]] # 7. P4/16
+  - [-1, 6, C2f, [512, True]]  # 8. RGB P4
+  - [-1, 1, Conv, [1024, 3, 2]] # 9. P5/32
+  - [-1, 3, C2f, [1024, True]]  # 10
+  - [-1, 1, SPPF, [1024, 5]]    # 11. RGB P5
+
+  # === Depth Branch (Geometric Memory Source) ===
+  - [0, 1, Slice, [3, 4]]      # 12. Depth Input
+  - [-1, 1, Conv, [64, 3, 2]]  # 13
+  - [-1, 1, Conv, [128, 3, 2]] # 14
+  - [-1, 3, C2f, [128, True]]  # 15
+  - [-1, 1, Conv, [256, 3, 2]] # 16. P3/8
+  - [-1, 6, C2f, [256, True]]  # 17. Depth P3 (Geo Memory A)
+  - [-1, 1, Conv, [512, 3, 2]] # 18. P4/16
+  - [-1, 6, C2f, [512, True]]  # 19. Depth P4 (Geo Memory B)
+  - [-1, 1, Conv, [1024, 3, 2]] # 20. P5/32
+  - [-1, 3, C2f, [1024, True]]  # 21
+  - [-1, 1, SPPF, [1024, 5]]    # 22. Depth P5 (Geo Memory C)
+
+  # === Depth-Guided Fusion (Backbone End) ===
+  # 融合模块：Gate + Residual
+  - [[6, 17], 1, DepthGuidedFusion, [256]] # 23. Fused P3
+  - [[8, 19], 1, DepthGuidedFusion, [512]] # 24. Fused P4
+  - [[11, 22], 1, DepthGuidedFusion, [1024]] # 25. Fused P5
+
+# === D-FPN Head (Geometric Memory Injection) ===
+head:
+  # --- P5 to P4 Upsample ---
+  - [-1, 1, nn.Upsample, [None, 2, 'nearest']] # 26. Upsample Fused P5
+  
+  # 【Geometric Memory Injection P4】
+  # 将 Depth P4 (Layer 19) 投影并注入，作为"定位锚点"
+  - [19, 1, GeoMemoryProjector, [256]] # 27. Geo Proj P4
+  
+  # 三路拼接: [Upsample, Fused_P4, Memory_P4]
+  - [[26, 24, 27], 1, Concat, [1]] # 28. D-FPN Concat P4
+  - [-1, 3, C2f, [512]]         # 29. Aggregation P4
+
+  # --- P4 to P3 Upsample ---
+  - [-1, 1, nn.Upsample, [None, 2, 'nearest']] # 30. Upsample P4
+  
+  # 【Geometric Memory Injection P3】
+  # 将 Depth P3 (Layer 17) 投影并注入
+  - [17, 1, GeoMemoryProjector, [128]] # 31. Geo Proj P3
+  
+  # 三路拼接: [Upsample, Fused_P3, Memory_P3]
+  - [[30, 23, 31], 1, Concat, [1]] # 32. D-FPN Concat P3
+  - [-1, 3, C2f, [256]]         # 33. Aggregation P3 (Small Detect)
+
+  # --- PANet Downsample (Standard Path) ---
+  - [-1, 1, Conv, [256, 3, 2]]  # 34. Downsample
+  - [[-1, 29], 1, Concat, [1]]  # 35. Cat P4 Aggregation
+  - [-1, 3, C2f, [512]]         # 36. Medium Detect
+
+  - [-1, 1, Conv, [512, 3, 2]]  # 37. Downsample
+  - [[-1, 25], 1, Concat, [1]]  # 38. Cat Fused P5
+  - [-1, 3, C2f, [1024]]        # 39. Large Detect
+
+  # Detect Head
+  - [[33, 36, 39], 1, Detect, [nc]]

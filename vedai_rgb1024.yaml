@@ -1,0 +1,23 @@
+
+path: C:/Users/suniverse/Desktop/yolov8-rgbd-detection-main/veida_rgbd_dataset_clean
+
+train: train/rgb
+val: val/rgb
+
+
+names:
+  0: car
+  1: truck
+  2: tractor
+  3: camping_car
+  4: van
+  5: other
+  6: pickup
+  7: boat
+  8: plane
+
+nc: 9  #
+ch: 3   
+
+train_labels: train/labels
+val_labels: val/labels
